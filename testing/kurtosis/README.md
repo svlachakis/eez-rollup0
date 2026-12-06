@@ -607,6 +607,29 @@ root of every block from genesis to that block, and one account state, with
 `eez-node`. A difference fails the run. A manual CI run takes the same list in
 its `extra_followers` input; the images must be pullable.
 
+### Replace the proof signer
+
+Another client can take the role of the single stateless proof signer. The
+threshold stays 1. Set `eez.proof_signer_image` in the arguments, or
+`EEZ_PROOF_SIGNER_IMAGE` for `run-ci.sh`, together with
+`EEZ_SKIP_PROOF_SIGNER_BUILD=1`. A manual CI run takes the image in its
+`proof_signer_image` input. The image must meet this contract:
+
+- The package runs `/bin/sh -c` with `set -a; . /out/deployments.env; set +a;
+  exec eez-proof-signer --listen-addr=0.0.0.0:50061 --chain-config=/out/l2-genesis.json`.
+  The image must have `/bin/sh` and an `eez-proof-signer` executable on `PATH`
+  that accepts these flags.
+- It serves the `prove.v1.Prover` gRPC service over HTTP/2 without TLS on port
+  50061.
+- `EEZ_PROOF_SIGNER_KEY` is the attestation key. The deployment registers its
+  address, so `deployments.env` has the same address as `EEZ_ATTESTER_ADDRESS`.
+  The file also has `EEZ_ROLLUP_ID`, `EEZ_VKEY`, `EEZ_PROOF_SYSTEM` and
+  `EEZ_L2_SYSTEM_ADDRESS`.
+- `/out` holds the deployment artifact.
+- For every signed window the signer logs one JSON line with
+  `"event_name":"eez.proof_signer.window_signed"`. `run-ci.sh` counts these
+  lines and fails the run when there are none.
+
 `EEZ_CI_SCENARIO` runs one part of `run-ci.sh`: `waves`, `protocol`, `ingress`
 or `faults`. The default, `all`, runs every part in one enclave.
 

@@ -12,6 +12,11 @@ on:
         type: string
         required: false
         default: "[]"
+      proof_signer_image:
+        description: Pullable image that replaces the proof signer in Kurtosis E2E, see testing/kurtosis/README.md
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -375,7 +380,8 @@ jobs:
     env:
       KURTOSIS_ENCLAVE: ${{ matrix.enclave }}
       EEZ_NODE_IMAGE: eez-node:${{ matrix.image_tag }}
-      EEZ_PROOF_SIGNER_IMAGE: eez-proof-signer:${{ matrix.image_tag }}
+      EEZ_PROOF_SIGNER_IMAGE: ${{ inputs.proof_signer_image || format('eez-proof-signer:{0}', matrix.image_tag) }}
+      EEZ_SKIP_PROOF_SIGNER_BUILD: ${{ inputs.proof_signer_image != '' && '1' || '0' }}
       EEZ_STATEFUL_PROVER_IMAGE: eez-prover-stateful:${{ matrix.image_tag }}
       EEZ_DEPLOY_IMAGE: eez-deploy:${{ matrix.image_tag }}
       EEZ_CI_RESULT_DIR: ${{ github.workspace }}/artifacts/${{ matrix.result_dir }}
