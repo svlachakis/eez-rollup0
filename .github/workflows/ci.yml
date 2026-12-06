@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      extra_followers:
+        description: JSON list of extra followers for Kurtosis E2E, see testing/kurtosis/README.md
+        type: string
+        required: false
+        default: "[]"
 
 permissions:
   contents: read
@@ -375,6 +381,7 @@ jobs:
       EEZ_CI_RESULT_DIR: ${{ github.workspace }}/artifacts/${{ matrix.result_dir }}
       EEZ_PREBUILT_BIN_DIR: ${{ github.workspace }}/artifacts/e2e-build
       EEZ_PRUNE_BUILD_CACHE: "1"
+      EEZ_EXTRA_FOLLOWERS: ${{ inputs.extra_followers || '[]' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

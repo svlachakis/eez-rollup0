@@ -23,6 +23,14 @@ PROTOCOL_COMMIT=unknown
 signed_window_count=0
 remote_attestation_count=0
 export KURTOSIS_ARGS_FILE="$RESULT_DIR/ci-args.yaml"
+# Optional partition of the suite: all, waves, protocol, ingress or faults.
+SCENARIO="${EEZ_CI_SCENARIO:-all}"
+[[ "$SCENARIO" =~ ^(all|waves|protocol|ingress|faults)$ ]] || { echo "unknown EEZ_CI_SCENARIO: $SCENARIO" >&2; exit 1; }
+runs() { [[ "$SCENARIO" == all || "$SCENARIO" == "$1" ]]; }
+# Optional JSON list of extra followers, see README "Extra followers".
+EEZ_EXTRA_FOLLOWERS="$(jq -ce 'if type == "array" and all(.[]; (.name | type == "string" and test("^[a-z][a-z0-9-]*$"))
+    and (.image | type == "string")) then . else error("invalid EEZ_EXTRA_FOLLOWERS") end' <<<"${EEZ_EXTRA_FOLLOWERS:-[]}")"
+export EEZ_EXTRA_FOLLOWERS
 
 SIGNED_WINDOW_EVENT='eez.proof_signer.window_signed'
 REMOTE_ATTESTATION_EVENT='eez.prover_client.attested'
@@ -58,11 +66,13 @@ write_result() {
         --arg node_image "$EEZ_NODE_IMAGE" \
         --arg signer_image "$EEZ_PROOF_SIGNER_IMAGE" \
         --arg deploy_image "$EEZ_DEPLOY_IMAGE" \
+        --arg scenario "$SCENARIO" \
         --argjson exit_code "$exit_code" \
         --argjson signed_windows "$signed_window_count" \
         --argjson remote_attestations "$remote_attestation_count" \
         '{
             result: $result,
+            scenario: $scenario,
             exit_code: $exit_code,
             candidate_image: $candidate_image,
             commits: {
@@ -78,7 +88,7 @@ write_result() {
                 signed_windows: $signed_windows,
                 remote_attestations: $remote_attestations
             }
-        } + if $result == "pass" then {
+        } + if $result == "pass" and $scenario == "all" then {
             modes: ["inbound", "outbound", "mixed", "mixed-pure"],
             cross_chain_convergence: "pass",
             state_chaining: "pass",
@@ -123,7 +133,8 @@ cleanup() {
     local status=$?
     trap - EXIT
     kurtosis enclave inspect "$KURTOSIS_ENCLAVE" >"$RESULT_DIR/enclave.txt" 2>&1 || true
-    for service in eez-node eez-proof-signer "$KURTOSIS_BUILDER_SERVICE" mev-relay-api; do
+    for service in eez-node eez-proof-signer "$KURTOSIS_BUILDER_SERVICE" mev-relay-api \
+        $(jq -r '.[].name' <<<"$EEZ_EXTRA_FOLLOWERS"); do
         capture_service_log "$service" || true
     done
     refresh_proof_counts
@@ -151,7 +162,8 @@ sed \
     -e "s|^[[:space:]]*proof_signer_image:.*|  proof_signer_image: $EEZ_PROOF_SIGNER_IMAGE|" \
     -e "s|^[[:space:]]*deploy_image:.*|  deploy_image: $EEZ_DEPLOY_IMAGE|" \
     -e "s|^[[:space:]]*enable_explorers:.*|  enable_explorers: false|" \
-    "$ARGS_TEMPLATE" >"$KURTOSIS_ARGS_FILE"
+    "$ARGS_TEMPLATE" \
+    | awk '{ print } /^eez:/ && ENVIRON["EEZ_EXTRA_FOLLOWERS"] != "[]" { print "  extra_followers: " ENVIRON["EEZ_EXTRA_FOLLOWERS"] }' >"$KURTOSIS_ARGS_FILE"
 
 bash "$HERE/start.sh" "$KURTOSIS_ARGS_FILE"
 
@@ -190,17 +202,30 @@ done
 }
 echo "==> network ready: bundle inclusion observed"
 
-echo "==> running native cross-chain wave suite"
-bash "$HERE/scripts/verify-cross-chain-waves.sh"
+if runs waves; then
+    echo "==> running native cross-chain wave suite"
+    bash "$HERE/scripts/verify-cross-chain-waves.sh"
+fi
 
-echo "==> running eez-core-protocol network scenario suite"
-bash "$HERE/scripts/run-protocol-e2e.sh"
+if runs protocol; then
+    echo "==> running eez-core-protocol network scenario suite"
+    bash "$HERE/scripts/run-protocol-e2e.sh"
+fi
 
-echo "==> running ingress nonce-gap admission suite"
-bash "$HERE/scripts/verify-ingress-admission.sh"
+if runs ingress; then
+    echo "==> running ingress nonce-gap admission suite"
+    bash "$HERE/scripts/verify-ingress-admission.sh"
+fi
 
-echo "==> running service fault-recovery suite"
-bash "$HERE/scripts/verify-fault-recovery.sh"
+if runs faults; then
+    echo "==> running service fault-recovery suite"
+    bash "$HERE/scripts/verify-fault-recovery.sh"
+fi
+
+if [[ "$EEZ_EXTRA_FOLLOWERS" != "[]" ]]; then
+    echo "==> comparing extra followers with eez-node"
+    bash "$HERE/scripts/verify-extra-followers.sh"
+fi
 
 capture_service_log eez-proof-signer
 capture_service_log eez-node
@@ -216,12 +241,18 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         echo "- Node image: \`$EEZ_NODE_IMAGE\`"
         echo "- Proof-signer image: \`$EEZ_PROOF_SIGNER_IMAGE\`"
         echo "- Deploy image: \`$EEZ_DEPLOY_IMAGE\`"
-        echo "- Inbound, outbound, mixed, and mixed-pure waves: pass"
-        echo "- Inbound, outbound, and mixed-direction state chaining: pass"
-        echo "- Supported protocol network scenarios: pass"
-        echo "- L1 front nonce-gap rejection and contiguous recovery: pass"
-        echo "- Proof-signer, MEV relay, and builder outage recovery: pass"
-        echo "- Node restart, exact safe-prefix replay, and fresh progress: pass"
+        echo "- Scenario: $SCENARIO"
+        if runs waves; then
+            echo "- Inbound, outbound, mixed, and mixed-pure waves: pass"
+            echo "- Inbound, outbound, and mixed-direction state chaining: pass"
+        fi
+        if runs protocol; then echo "- Supported protocol network scenarios: pass"; fi
+        if runs ingress; then echo "- L1 front nonce-gap rejection and contiguous recovery: pass"; fi
+        if runs faults; then
+            echo "- Proof-signer, MEV relay, and builder outage recovery: pass"
+            echo "- Node restart, exact safe-prefix replay, and fresh progress: pass"
+        fi
+        jq -r '.[] | "- Extra follower \(.name) (\(.image)): matches eez-node"' <<<"$EEZ_EXTRA_FOLLOWERS"
         echo "- Signed windows observed: $signed_window_count"
         echo "- Remote attestations observed: $remote_attestation_count"
         echo "- L1/L2 block-hash commitment divergence: 0"

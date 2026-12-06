@@ -570,6 +570,46 @@ Kurtosis assigns different host ports automatically. Remember that
 `stop.sh` removes whichever enclave is currently selected by
 `KURTOSIS_ENCLAVE`.
 
+### Extra followers
+
+Another execution client can join the network as an extra L2 follower. The
+package starts one service per entry in `eez.extra_followers`:
+
+```yaml
+eez:
+  extra_followers:
+    - name: my-follower          # Kurtosis service name
+      image: my-client:eez       # local or pullable image
+      env: { MY_FLAG: "1" }      # optional, added to the standard inputs
+      cmd: ["--verbose"]         # optional, replaces the image CMD
+```
+
+The image entrypoint maps these inputs to its own flags:
+
+| Input | Value |
+| --- | --- |
+| `EEZ_L1_RPC_URL` | Canonical L1 execution RPC |
+| `EEZ_L1_BEACON_URL` | Canonical L1 beacon API |
+| `EEZ_L1_CHAIN_ID` | L1 chain ID |
+| `EEZ_L1_CHAIN_CONFIG` | `/genesis/genesis.json`, the L1 genesis |
+| `EEZ_L2_CHAIN_ID` | L2 chain ID |
+| `EEZ_L2_GENESIS` | `/out/l2-genesis.json`, the L2 genesis |
+| `EEZ_L2_BLOCK_TIME_MS` | L2 block time |
+| `EEZ_L2_REFERENCE_RPC_URL` | `eez-node` L2 RPC, for diagnostics only |
+| `EEZ_DEPLOYMENTS_FILE` | `/out/deployments.env`: registry address, deploy block, rollup ID and genesis hashes |
+| `EEZ_RPC_PORT` | `8545`. The follower must serve JSON-RPC on this port |
+
+The follower must derive the L2 from L1. `run-ci.sh` reads the list as JSON from
+`EEZ_EXTRA_FOLLOWERS` and adds it to the arguments. After the scenarios,
+`scripts/verify-extra-followers.sh` reads the settled L2 block hash from the
+registry. It then compares the hash, state root, receipts root and transactions
+root of every block from genesis to that block, and one account state, with
+`eez-node`. A difference fails the run. A manual CI run takes the same list in
+its `extra_followers` input; the images must be pullable.
+
+`EEZ_CI_SCENARIO` runs one part of `run-ci.sh`: `waves`, `protocol`, `ingress`
+or `faults`. The default, `all`, runs every part in one enclave.
+
 ## Troubleshooting
 
 - **The submodule is missing or stale:** run

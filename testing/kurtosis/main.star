@@ -15,6 +15,7 @@ L1_XCHAIN_PORT = 18999
 L2_XCHAIN_PORT = 18998
 BUILDER_FLASHBOTS_RPC_PORT = 8645
 PROOF_SIGNER_GRPC_PORT = 50061
+EXTRA_FOLLOWER_RPC_PORT = 8545
 STATEFUL_L2_RPC_PORT = 19688
 STATEFUL_L2_ENGINE_PORT = 19684
 STATEFUL_L2_P2P_PORT = 31640
@@ -365,6 +366,42 @@ def run(plan, args):
             ],
         ),
     )
+
+    # Optional L2 followers from other execution clients. Each one derives the
+    # L2 from the canonical L1 and must serve JSON-RPC on EXTRA_FOLLOWER_RPC_PORT.
+    # scripts/verify-extra-followers.sh compares them with eez-node.
+    for extra in eez.get("extra_followers", []):
+        if type(extra.get("name")) != "string" or type(extra.get("image")) != "string":
+            fail("each eez.extra_followers entry requires a name and an image")
+        extra_env = {
+            "EEZ_L1_RPC_URL": l1_el.rpc_http_url,
+            "EEZ_L1_BEACON_URL": participants[0].cl_context.beacon_http_url,
+            "EEZ_L1_CHAIN_ID": chain_id,
+            "EEZ_L1_CHAIN_CONFIG": "/genesis/genesis.json",
+            "EEZ_L2_CHAIN_ID": l2_chain_id,
+            "EEZ_L2_GENESIS": "/out/l2-genesis.json",
+            "EEZ_L2_BLOCK_TIME_MS": str(eez.get("l2_block_time_ms", 2000)),
+            "EEZ_L2_REFERENCE_RPC_URL": "http://eez-node:{}".format(L2_RPC_PORT),
+            "EEZ_DEPLOYMENTS_FILE": "/out/deployments.env",
+            "EEZ_RPC_PORT": str(EXTRA_FOLLOWER_RPC_PORT),
+        }
+        extra_env.update(extra.get("env", {}))
+        extra_config = {
+            "image": extra["image"],
+            "ports": {
+                "rpc": PortSpec(
+                    number=EXTRA_FOLLOWER_RPC_PORT,
+                    transport_protocol="TCP",
+                    application_protocol="http",
+                    wait="5m",
+                ),
+            },
+            "files": {"/out": deploy.files_artifacts[0], "/genesis": "el_cl_genesis_data"},
+            "env_vars": extra_env,
+        }
+        if "cmd" in extra:
+            extra_config["cmd"] = extra["cmd"]
+        plan.add_service(name=extra["name"], config=ServiceConfig(**extra_config))
 
     if enable_explorers:
         explorer_params = {
